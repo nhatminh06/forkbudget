@@ -1,0 +1,60 @@
+{
+  "source_revision": "bb4c2ea117de94080c96fea19bafc07736692c05",
+  "original_sha256": {
+    "evidence/m0.txt": "1c622da7690298c01438c013f58fb949478b946e06b7f2e43e864cf2d2dd128e",
+    "evidence/m05.txt": "27e15e6bd659d4dfbb2c635a380fbf7943ac11e3f87ba752549a2e1d88704d7a",
+    "evidence/m11.txt": "dacadd5ca446839031bc7e400fab5f7339d58c08b92970c57af97fc93077ed56",
+    "evidence/m12.txt": "9b0c2bd98a007c7ad3954d47494b3848ac01ab35bb161f4f17975b431520df75",
+    "evidence/m13.txt": "968495041aafd34db5da23ef9810baf0b57bdf7c27ef91f466989e1fa1e82259",
+    "evidence/m14-results.jsonl": "939100cb58c70ab847752681edf2eede092289588c5998c1e6739f7a771d2107",
+    "evidence/m14.txt": "6f03181d6e9fe55af1d2e8070314fb8809bbb8a5f79bad6fcd78bdcdf2e60691",
+    "evidence/m21.txt": "aa8cedd3ae954f046266d3fd385ac7fb270b05b876712ab78520ca556ff2039c",
+    "evidence/m211.txt": "e5df6d12347d200ec80dcc611421bd96326070c67bf4b241a5c38877878ea328",
+    "evidence/m212.txt": "13e773b6f86a0b8b650decf8626b98b4ebe6b8070a7c0f6201faae851a82a698",
+    "evidence/m22-live.jsonl": "d1e64ba3aa4f24b75acc3125852fe0a0bf8552b0d99f3681c56c4f05e74b7ae9",
+    "evidence/m22.txt": "7a7eeb0c9a916198db6cbbd5fcab3e026f90b1af826d1cdde74635724104f0d8",
+    "evidence/m23-live.jsonl": "ec986388cc59d42ca88d4e8cde40292a0917aa635e9a46ac8d4d993a3cade047",
+    "evidence/m23.txt": "3c3f23dafa494a8aaeb5f4a2d6fcdd724f20e184dea1577cc4c156160652639c",
+    "evidence/m24-host.jsonl": "4592a975b4e698ef1319f5a0e785432120d8a866cf446d90c9fbe99f7360dbe2",
+    "evidence/m24-results.jsonl": "4f701da452702611c47062e99a242058b54acc96d5ab485f46d3ddce15c24c4f",
+    "evidence/m24.txt": "23c90da134f8b21e15b800315e4a863ae11e181e51ff002fdbd304ef1d197df4",
+    "evidence/m25.txt": "69bf86a7b85a13a08f1ff073c02222de9206d0731a5b8aa31b94ffea0c3814d0",
+    "README.md": "9c10251d838bab172da3ac49f47552889db70a769ab42c098e1dd586c989d6c4",
+    "benchmarks/qualify.py": "f86c453722d82e6d4756a2eae942abddbe595b1f1ddaad7302e4d3c07953950b",
+    "tests/support/test_isolate.py": "11b7fb6ff002de668a102791a6d8c247a4a855806bde074220f75b4966045f36",
+    "ForkBudget_Roadmap.md": "312d03e504657c3a864c7e96646e4689c4a5d8d926e4b8c4108336100f4c332c"
+  },
+  "m25_artifact_sha256": {
+    "benchmarks/m25.py": "8130b151b478ef5ab08af37231fce45c6cda7a7dea95912e93430361896212f7",
+    "target/m22-resources": "14f1beeb5de72182c06df26572576e2e6441b49eef66932a997ce08ae2f8c437",
+    "target/m23-fixture": "3f51ddeaf0a8cb1580b6757eb4012f44dfd569e0b40a53489cf8fa277b5d447f",
+    "target/release/forkbudget": "033ab711d267f541480fc1da80b12aba4afbd140ac6b1626cb0e2274fac490c0",
+    "tests/support/enforcement.py": "d8a6f11c7458bf698f84af9ff8518e4336915898fef1e5e63b513b804b4e4825",
+    "tests/support/isolate.py": "5d46ee9ab56ecf152aa8dac7e026ee1c5efaf41bbf618bb3114762495d858fd4"
+  },
+  "m25_host_log_sha256": "38228f0981bba6aa55b9572d574dcdef8e8c81ea063ecb334dc2ff964c62ce6d",
+  "m25_minimum_available_bytes": 13016625152,
+  "m25_full_psi_avg10_pct": {
+    "memory": 0.0,
+    "io": 0.0
+  },
+  "m25_preflight_count": 3,
+  "m25_cleanup_verified": true,
+  "m25_exit": 0,
+  "m25_host_log_sha256_verified": true,
+  "m25_implementation": "e8f1fddafbf8ab7e99310a13949a3528058191e4",
+  "m24_baseline": "702de15422b3bfa09b6f5aff94666acd17b2122e",
+  "m24_implementation": "cfdfa6706a5895a3e5af065e133df865795e15f0",
+  "m22_implementation": "1fb29270e752ce44098a2df6180b566187a46eae",
+  "metadata_dirty_entry_counts": {
+    "m14-results.jsonl": [
+      4,
+      5,
+      5,
+      6
+    ],
+    "m24-results.jsonl": [
+      6
+    ]
+  }
+}
