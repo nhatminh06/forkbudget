@@ -107,6 +107,7 @@ pub fn setup_failure(data: &[u8]) -> io::Error {
         6 => "RootBind",
         7 => "RootReadonlyRemount",
         8 => "WorkspaceTmpfs",
+        9 => "WorkspaceOverlay",
         _ => return malformed(),
     };
     let errno = i32::from_ne_bytes(data[1..].try_into().unwrap());
@@ -115,6 +116,27 @@ pub fn setup_failure(data: &[u8]) -> io::Error {
     }
     io::Error::other(format!(
         "isolation setup failed phase={name} errno={errno}: {}",
+        io::Error::from_raw_os_error(errno)
+    ))
+}
+
+pub fn helper_failure(data: &[u8]) -> io::Error {
+    let malformed = || io::Error::other("malformed private helper failure record");
+    if data.len() != 5 {
+        return malformed();
+    }
+    let stage = match data[0] {
+        0 => "StatusFd",
+        1 => "Arguments",
+        7 => "OverlayFd",
+        _ => return malformed(),
+    };
+    let errno = i32::from_ne_bytes(data[1..].try_into().unwrap());
+    if errno <= 0 {
+        return malformed();
+    }
+    io::Error::other(format!(
+        "trusted helper failed stage={stage} errno={errno}: {}",
         io::Error::from_raw_os_error(errno)
     ))
 }
@@ -156,6 +178,24 @@ mod status_tests {
     fn malformed_setup_failure_is_explicit() {
         for data in [b"".as_slice(), b"I", b"\xffabcd", b"\x01\0\0\0\0"] {
             assert!(setup_failure(data).to_string().contains("malformed"));
+        }
+    }
+
+    #[test]
+    fn helper_failure_retains_bounded_stage_and_errno() {
+        for (stage, name) in [(0, "StatusFd"), (1, "Arguments"), (7, "OverlayFd")] {
+            let mut data = vec![stage];
+            data.extend(libc::EPERM.to_ne_bytes());
+            let message = helper_failure(&data).to_string();
+            assert!(message.contains(&format!("stage={name}")), "{message}");
+            assert!(message.contains("errno=1"), "{message}");
+        }
+    }
+
+    #[test]
+    fn malformed_helper_failure_is_explicit() {
+        for data in [b"".as_slice(), b"X", b"\xffabcd", b"\x01\0\0\0\0"] {
+            assert!(helper_failure(data).to_string().contains("malformed"));
         }
     }
 }

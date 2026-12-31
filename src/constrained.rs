@@ -14,12 +14,17 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode, Stdio};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
+use crate::workspace::store::{Branch, branch_id};
+
 struct IsolationOptions {
+    selection: Option<(PathBuf, String)>,
     parent: PathBuf,
     fixture: PathBuf,
     input: Vec<u8>,
 }
 struct Options {
+    overlay: bool,
+    branch: Option<Branch>,
     scope: String,
     limits: Limits,
     argv: Vec<OsString>,
@@ -55,6 +60,9 @@ fn parse(args: impl Iterator<Item = OsString>) -> io::Result<Options> {
             "--workspace-root",
             "--fixture",
             "--input",
+            "--store",
+            "--branch",
+            "--backend",
             "--telemetry",
         ]
         .contains(&option.as_str())
@@ -99,16 +107,36 @@ fn parse(args: impl Iterator<Item = OsString>) -> io::Result<Options> {
             if !parent.is_absolute() || !fixture.is_absolute() {
                 return Err(error("absolute workspace and fixture paths required"));
             }
+            let selection = if values.contains_key("--branch") || values.contains_key("--store") {
+                let store = PathBuf::from(required("--store")?);
+                let branch = required("--branch")?;
+                branch_id(branch)?;
+                if !store.is_absolute() {
+                    return Err(error("absolute workspace store required"));
+                }
+                crate::workspace::store::disjoint(&store, &parent)?;
+                Some((store, branch.to_owned()))
+            } else {
+                None
+            };
             Some(IsolationOptions {
+                selection,
                 parent,
                 fixture,
                 input,
             })
         }
         None => {
-            if ["--workspace-root", "--fixture", "--input"]
-                .iter()
-                .any(|n| values.contains_key(*n))
+            if [
+                "--workspace-root",
+                "--fixture",
+                "--input",
+                "--store",
+                "--branch",
+                "--backend",
+            ]
+            .iter()
+            .any(|n| values.contains_key(*n))
             {
                 return Err(error(
                     "workspace options require explicit isolation profile",
@@ -117,19 +145,31 @@ fn parse(args: impl Iterator<Item = OsString>) -> io::Result<Options> {
             None
         }
     };
+    let overlay = if let Some(value) = values.get("--backend") {
+        if isolation.as_ref().is_none_or(|i| i.selection.is_none()) {
+            return Err(error(
+                "backend needs --store and --branch with explicit isolation",
+            ));
+        }
+        crate::workspace::store::backend(value)?
+    } else {
+        false
+    };
     let scope = required("--scope")?.to_owned();
-    let digits = scope
-        .strip_prefix(if isolation.is_some() {
-            "forkbudget-m23-"
-        } else {
-            "forkbudget-m22-"
-        })
-        .and_then(|s| s.strip_suffix(".scope"));
+    let digits = if isolation.is_some() {
+        scope.strip_prefix("forkbudget-m23-")
+    } else {
+        scope
+            .strip_prefix("forkbudget-m22-")
+            .or_else(|| scope.strip_prefix("forkbudget-m34-"))
+            .or_else(|| scope.strip_prefix("forkbudget-m35-"))
+    }
+    .and_then(|s| s.strip_suffix(".scope"));
     if !digits
         .is_some_and(|s| (10..=20).contains(&s.len()) && s.bytes().all(|b| b.is_ascii_digit()))
     {
         return Err(error(
-            "dedicated milestone-specific forkbudget-m22/m23-<timestamp>.scope required",
+            "dedicated milestone-specific forkbudget-m22/m23/m34/m35-<timestamp>.scope required",
         ));
     }
     let limits = Limits::parse(
@@ -139,11 +179,13 @@ fn parse(args: impl Iterator<Item = OsString>) -> io::Result<Options> {
         required("--pids-max")?,
     )?;
     Ok(Options {
+        overlay,
         scope,
         limits,
         argv,
         isolation,
         workspace: None,
+        branch: None,
         telemetry: values
             .get("--telemetry")
             .map(|s| crate::telemetry::Mode::parse(s))
@@ -160,13 +202,19 @@ fn cancellation(signals: &Signals) -> io::Result<()> {
     Ok(())
 }
 
-fn startup_environment(command: &mut Command) {
+fn startup_environment(command: &mut Command, isolation: bool, overlay: bool) {
     // Loader hooks must not execute arbitrary constructors before attachment.
     command
         .env_clear()
         .env("PATH", "/usr/bin:/bin")
         .env("LANG", "C")
         .env("FORKBUDGET_LIMIT_HELPER", "1");
+    if isolation {
+        command.env("FORKBUDGET_ISOLATION_LIVE", "1");
+    }
+    if overlay {
+        command.env("FORKBUDGET_OVERLAY_LIVE", "1");
+    }
 }
 
 /// This is a fresh executable, not a Rust callback between fork and exec.
@@ -180,8 +228,11 @@ pub fn helper(mut args: impl Iterator<Item = OsString>) -> io::Result<ExitCode> 
         .and_then(|s| s.parse::<i32>().ok())
         .filter(|n| *n >= 3)
         .ok_or_else(|| error("private exec status fd required"))?;
+    let mut stage = 0;
     let result = (|| -> io::Result<()> {
+        let mut layer_fd = None;
         linux::raw_cloexec(fd, true)?;
+        stage = 1;
         let next = args.next();
         let isolated = if next.as_deref() == Some(OsStr::new("--isolate")) {
             if std::env::var_os("FORKBUDGET_ISOLATION_LIVE").as_deref() != Some(OsStr::new("1")) {
@@ -193,7 +244,22 @@ pub fn helper(mut args: impl Iterator<Item = OsString>) -> io::Result<ExitCode> 
                 .and_then(|s| s.parse::<i32>().ok())
                 .filter(|n| *n >= 3 && *n != fd)
                 .ok_or_else(|| error("workspace directory fd required"))?;
-            if args.next().as_deref() != Some(OsStr::new("--")) {
+            let mut separator = args.next();
+            if separator.as_deref() == Some(OsStr::new("--overlay")) {
+                if std::env::var_os("FORKBUDGET_OVERLAY_LIVE").as_deref() != Some(OsStr::new("1")) {
+                    return Err(error("overlay helper opt-in required"));
+                }
+                let layer = args
+                    .next()
+                    .and_then(|s| s.to_str()?.parse::<i32>().ok())
+                    .filter(|n| *n >= 3 && *n != fd && *n != root)
+                    .ok_or_else(|| error("dedicated pinned overlay lower required"))?;
+                stage = 7;
+                linux::raw_cloexec(layer, true)?;
+                layer_fd = Some(layer);
+                separator = args.next();
+            }
+            if separator.as_deref() != Some(OsStr::new("--")) {
                 return Err(error("helper separator required"));
             }
             Some(root)
@@ -208,6 +274,8 @@ pub fn helper(mut args: impl Iterator<Item = OsString>) -> io::Result<ExitCode> 
             .filter(|p| !p.is_empty())
             .ok_or_else(|| error("helper program required"))?;
         linux::write_exec_status(fd, b"R")?;
+        // Later failures retain the established post-readiness exec-error wire format.
+        stage = u8::MAX;
         let mut token = [0];
         io::stdin().read_exact(&mut token)?;
         if token != *b"G" {
@@ -217,12 +285,18 @@ pub fn helper(mut args: impl Iterator<Item = OsString>) -> io::Result<ExitCode> 
         let null = std::fs::File::open("/dev/null")?;
         if let Some(root) = isolated {
             let mut phase = crate::isolation::Stage::User as u8;
-            if let Err(e) = linux::isolate_workspace(root, &mut phase) {
-                linux::write_exec_status(fd, &[b'F', phase])?;
-                eprintln!("forkbudget isolation setup failed: {e}");
-                return Err(e);
-            }
+            let backing = match linux::isolate_workspace(root, &mut phase, layer_fd) {
+                Ok(d) => d,
+                Err(e) => {
+                    linux::write_exec_status(fd, &[b'F', phase])?;
+                    eprintln!("forkbudget isolation setup failed: {e}");
+                    return Err(e);
+                }
+            };
             linux::write_exec_status(fd, b"I")?;
+            if let Some(ref pin) = backing {
+                linux::write_exec_status(fd, &pin.descriptor().as_raw_fd().to_ne_bytes())?;
+            }
             io::stdin().read_exact(&mut token)?;
             if token != *b"E" {
                 return Err(error("isolation execution release refused"));
@@ -232,12 +306,19 @@ pub fn helper(mut args: impl Iterator<Item = OsString>) -> io::Result<ExitCode> 
             .args(args)
             .env_remove("FORKBUDGET_LIMIT_HELPER")
             .env_remove("FORKBUDGET_ISOLATION_LIVE")
+            .env_remove("FORKBUDGET_OVERLAY_LIVE")
             .stdin(Stdio::from(null))
             .exec();
+        stage = u8::MAX;
         Err(failure)
     })();
     let failure = result.unwrap_err();
-    linux::report_exec_error(fd, failure.raw_os_error().unwrap_or(libc::EIO));
+    let errno = failure.raw_os_error().unwrap_or(libc::EIO);
+    if stage == u8::MAX {
+        linux::report_exec_error(fd, errno);
+    } else {
+        linux::report_helper_error(fd, stage, errno);
+    }
     Ok(ExitCode::from(
         if failure.kind() == io::ErrorKind::NotFound {
             127
@@ -266,6 +347,13 @@ fn wait_token(
             *b = wait_byte(reader, signals, began)?;
         }
         return Err(crate::isolation::setup_failure(&data));
+    }
+    if byte == b'X' {
+        let mut data = [0; 5];
+        for b in &mut data {
+            *b = wait_byte(reader, signals, began)?;
+        }
+        return Err(crate::isolation::helper_failure(&data));
     }
     Err(error("trusted helper readiness failed"))
 }
@@ -350,7 +438,7 @@ fn optional_scalar(group: &OwnedRoot, name: &str) -> io::Result<Option<u64>> {
 fn execute_job(
     job: &OwnedChild<'_>,
     scope: &Path,
-    options: &Options,
+    options: &mut Options,
     signals: &Signals,
     ancestors: Ancestors,
 ) -> io::Result<Outcome> {
@@ -378,6 +466,9 @@ fn execute_job(
                 .arg("--isolate")
                 .arg(w.descriptor().as_raw_fd().to_string());
         }
+        if let Some(lower) = options.branch.as_ref().and_then(Branch::lower_fd) {
+            command.arg("--overlay").arg(lower.as_raw_fd().to_string());
+        }
         command
             .arg("--")
             .args(&options.argv)
@@ -385,12 +476,18 @@ fn execute_job(
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
-        startup_environment(&mut command);
+        startup_environment(
+            &mut command,
+            options.workspace.is_some(),
+            options.branch.as_ref().is_some_and(Branch::overlay),
+        );
         if let Some(w) = &options.workspace {
-            command.env("FORKBUDGET_ISOLATION_LIVE", "1");
             linux::exec_channel_inherit(w.descriptor(), true)?;
         }
         linux::exec_channel_inherit(writer.as_fd(), true)?;
+        if let Some(lower) = options.branch.as_ref().and_then(Branch::lower_fd) {
+            linux::exec_channel_inherit(lower, true)?;
+        }
         let began = Instant::now();
         let launch = Execution::start_prepared(&mut command, signals, began, |child| {
             wait_ready(&mut reader, signals, began)?;
@@ -423,6 +520,32 @@ fn execute_job(
                         "forkbudget isolated_namespace={name} supervisor={ours:?} helper={theirs:?}"
                     );
                 }
+                // Helper is still trusted and blocked. Pin its tmpfs only after
+                // the user and mount namespace checks, before the final gate.
+                if let Some(branch) = &mut options.branch {
+                    let prepare = Instant::now();
+                    if branch.overlay() {
+                        let mut num = [0; 4];
+                        for byte in &mut num {
+                            *byte = wait_byte(&mut reader, signals, began)?;
+                        }
+                        let (merged, backing) =
+                            Directory::overlay_work(child.id(), i32::from_ne_bytes(num))?;
+                        branch.pin_overlay(merged, backing)?;
+                    } else {
+                        branch.seed(Directory::isolated_work(child.id())?)?;
+                    }
+                    eprintln!(
+                        "forkbudget backend_ready={} admission_ns={} seed_verify_ns={}",
+                        if branch.overlay() {
+                            "overlay"
+                        } else {
+                            "full-copy"
+                        },
+                        began.elapsed().as_nanos(),
+                        prepare.elapsed().as_nanos()
+                    );
+                }
                 options.limits.verify_group(&group)?;
                 if job.members()? != [child.id() as u32] {
                     return Err(error("isolated helper cgroup membership changed"));
@@ -445,6 +568,9 @@ fn execute_job(
             Ok(())
         });
         drop(writer);
+        if let Some(lower) = options.branch.as_ref().and_then(Branch::lower_fd) {
+            linux::exec_channel_inherit(lower, false)?;
+        }
         if let Some(w) = &options.workspace {
             linux::exec_channel_inherit(w.descriptor(), false)?;
         }
@@ -626,7 +752,7 @@ pub(crate) fn cleanup_workloads(workloads: &OwnedChild<'_>, scope: &Path) -> io:
 }
 
 fn scoped(
-    options: &Options,
+    options: &mut Options,
     signals: &Signals,
     workspace_cleanup_allowed: &mut bool,
 ) -> io::Result<Outcome> {
@@ -862,7 +988,45 @@ pub fn run(args: impl Iterator<Item = OsString>) -> io::Result<ExitCode> {
         return Ok(ExitCode::from(2));
     }
     let signals = Signals::install()?;
+    if options.overlay
+        && std::env::var_os("FORKBUDGET_OVERLAY_LIVE").as_deref() != Some(OsStr::new("1"))
+    {
+        eprintln!(
+            "forkbudget backend_requested=overlay backend_actual=none setup=refused publication=discarded cleanup=not-started FORKBUDGET_OVERLAY_LIVE=1 required"
+        );
+        return Ok(ExitCode::from(2));
+    }
     if let Some(i) = &options.isolation {
+        if let Some((store, name)) = &i.selection {
+            let start = Instant::now();
+            eprintln!(
+                "forkbudget backend_requested={} branch_id={name}",
+                if options.overlay {
+                    "overlay"
+                } else {
+                    "full-copy"
+                }
+            );
+            match Branch::acquire(store, name).and_then(|b| {
+                b.check_backend(options.overlay)?;
+                Ok(b)
+            }) {
+                Ok(branch) => {
+                    let (_, base, original, stored, allocation) = branch.admission();
+                    eprintln!(
+                        "forkbudget base_digest={base} input_digest={original} stored_logical={stored} stored_allocation_before={allocation} admission_check_ns={}",
+                        start.elapsed().as_nanos()
+                    );
+                    options.branch = Some(branch);
+                }
+                Err(e) => {
+                    eprintln!(
+                        "forkbudget backend_actual=none setup=refused publication=discarded cleanup=not-started branch admission refused: {e}"
+                    );
+                    return Ok(ExitCode::from(125));
+                }
+            }
+        }
         let name = format!(
             "job-{}-{}",
             std::process::id(),
@@ -879,17 +1043,72 @@ pub fn run(args: impl Iterator<Item = OsString>) -> io::Result<ExitCode> {
             }
         }
     }
+    let job_start = Instant::now();
     let mut workspace_cleanup_allowed = true;
-    let result = scoped(&options, &signals, &mut workspace_cleanup_allowed);
+    let result = scoped(&mut options, &signals, &mut workspace_cleanup_allowed);
+    // No persistent entries are mounted writable. The only upper/scratch
+    // objects are tmpfs inodes. Release detached mount pins before removing the
+    // transient backing or replacing the old published generation.
+    if options.branch.is_some() {
+        eprintln!(
+            "forkbudget runtime_ns={} cleanup_eligible={workspace_cleanup_allowed}",
+            job_start.elapsed().as_nanos()
+        );
+    }
+    let mut captured = Ok(None);
+    if let Some(branch) = &mut options.branch {
+        let clean = result.is_ok() && workspace_cleanup_allowed;
+        let admitted = branch.measured();
+        let actual = if !admitted {
+            "none"
+        } else if branch.overlay() {
+            "overlay"
+        } else {
+            "full-copy"
+        };
+        let start = Instant::now();
+        captured = branch.release_views(clean);
+        eprintln!(
+            "forkbudget backend_actual={actual} setup={} execution={} cleanup={} capture_ns={}",
+            if admitted { "verified" } else { "failed" },
+            result
+                .as_ref()
+                .map(|q| q.report.outcome())
+                .unwrap_or("infrastructure-error"),
+            if clean {
+                "empty-and-pins-released"
+            } else {
+                "scope-check-required"
+            },
+            start.elapsed().as_nanos()
+        );
+    }
     if let Some(w) = &options.workspace
         && let Err(e) = w.cleanup_after(workspace_cleanup_allowed)
     {
         eprintln!(
-            "forkbudget workspace cleanup failed at {:?}: {e}; execution_error={:?}",
+            "forkbudget publication=refused cleanup=retained workspace cleanup failed at {:?}: {e}; execution_error={:?}",
             w.path(),
             result.as_ref().err()
         );
         return Ok(ExitCode::from(125));
+    }
+    if let Some(branch) = options.branch.take() {
+        let commit = result.as_ref().is_ok_and(|job| {
+            job.report.outcome() == "success"
+                && job.exec_errno.is_none()
+                && job.pids_current == 0
+                && job.isolation_established
+        }) && signals.cancellation() == 0;
+        let publishing = Instant::now();
+        if let Err(e) = captured.and_then(|tree| branch.commit(commit, tree)) {
+            eprintln!("forkbudget publication=failed branch write-back failed: {e}");
+            return Ok(ExitCode::from(125));
+        }
+        eprintln!(
+            "forkbudget branch_published={commit} publication_ns={}",
+            publishing.elapsed().as_nanos()
+        );
     }
     match result {
         Ok(result) => {
@@ -1042,7 +1261,8 @@ mod tests {
     fn helper_environment_excludes_preload_and_other_inherited_hooks() {
         let mut command = Command::new("/usr/bin/env");
         command.env("LD_PRELOAD", "/forkbudget-m22-no-such-preload");
-        startup_environment(&mut command);
+        command.env("FORKBUDGET_OVERLAY_LIVE", "inherited");
+        startup_environment(&mut command, false, false);
         let output = command.output().unwrap();
         assert!(output.status.success());
         assert!(output.stderr.is_empty());
@@ -1061,5 +1281,24 @@ mod tests {
             .into_iter()
             .collect()
         );
+    }
+
+    #[test]
+    fn overlay_opt_in_is_restored_after_inherited_environment_is_cleared() {
+        let mut command = Command::new("/usr/bin/env");
+        command.env("FORKBUDGET_OVERLAY_LIVE", "inherited");
+        startup_environment(&mut command, true, true);
+        let output = command.output().unwrap();
+        assert!(output.status.success());
+        assert!(output.stderr.is_empty());
+        let env = String::from_utf8(output.stdout).unwrap();
+        let pairs: std::collections::BTreeMap<_, _> = env
+            .lines()
+            .map(|line| line.split_once('=').unwrap())
+            .collect();
+        assert_eq!(pairs.get("FORKBUDGET_ISOLATION_LIVE"), Some(&"1"));
+        assert_eq!(pairs.get("FORKBUDGET_OVERLAY_LIVE"), Some(&"1"));
+        assert_eq!(pairs.get("FORKBUDGET_LIMIT_HELPER"), Some(&"1"));
+        assert_eq!(pairs.len(), 5);
     }
 }

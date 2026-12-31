@@ -1,0 +1,118 @@
+{
+  "version": "0.2.0",
+  "source_hashes": {
+    "Cargo.toml": "8dd4de41178234f993f4017e4b43563f99325510d9904d0618fa7bcc36567e9f",
+    "Cargo.lock": "910d1d28de44c46ccaa60831f38003232898930c0a47a3ed3eb56bf4853486b7",
+    "LICENSE": "91077c78aef1450a660c1de22d2afe66c5739f2efe0452bd8a9d4acaef7af6e0",
+    "NOTICE": "762d6f77b46d85fbca94c7bd3adfe807ce13d1404d72bb836eac5d54700191d4",
+    ".gitignore": "306fd52e74fca6746e12acc750f232de15e71da917756a1270d74c91f5eb7368",
+    "src/batch.rs": "bb2d6d7e51729a27d467b0029722c8dffc68fb857b1e31674f35cc518d391c83",
+    "src/cgroup.rs": "2b9081e03bd204a4841f58a357d8ffdf7ae74773b0002fd4dade17baa9d7c518",
+    "src/cgroup_probe.rs": "8e1a062f5adb15ac537a9549a0be703c44b8bffc9d4413df11d9442ba5ae8a22",
+    "src/constrained.rs": "3428cafefadaa5c4dca403b799e4eaa3f31ed7381e650fbcb680033429354682",
+    "src/execution.rs": "b5296cb35b34139fe48354d344f6eda4eea55446e3aa0223f7962cdd6b6c29b5",
+    "src/isolation.rs": "a841a9f38e01e66877681fad7502cfed48977755aacf4f90e3b3e12fb447bd8b",
+    "src/limits.rs": "a783b107a7bbd0b13cb976d2ca18d7e2c038f47cffcbc26d37fdea2f68ccf277",
+    "src/linux.rs": "26e8de8c1fbe6aba38770b494707c629784990bcb0bfae92bebeed2eb9662ce0",
+    "src/main.rs": "5e67a41430d7a2f268dc50a66e3b27048f841d9064d4f3616bb4886a5c5b2c68",
+    "src/telemetry.rs": "ebf4cebe44cce8273dbf16069195c52217b50e1e20054b0bd8bda776cb9e674f",
+    "src/workspace/overlay.rs": "096bfb23eaa2acad678bb5b468cbe90eae9f492b82a9b3cefc0a0d9fbc53fe3f",
+    "src/workspace/store.rs": "079cefdbd40abf6ddcc128f6d6f33fde238d89940564390d522772a74b075958",
+    "src/workspace/tree.rs": "4749a8193aef920286d2f72c43454190fd8a68da40924507ce90246a3789e5a7",
+    "src/workspace.rs": "4a1d65109f130339f81297944bdbb06913b390af5bbfcdc395746087a6631d04",
+    "tests/batch.rs": "a71e1ad69ed2d8d1b23e6308e0a7a0cdf6e61a5f886eac0b02645226c635032e",
+    "tests/capabilities.rs": "034e8523287ff3dd8f25b809297e0fa0f825f3a6a7a3a78e158988fdbea653e8",
+    "tests/cgroup_probe.rs": "72f557a85385d2d65eb37c032670b8962b7e67eff3e4325e2d346acf3b04b2f5",
+    "tests/cli.rs": "345f17c4b55e941491c3880b5c44922cc23c5da5af520647868d745c57500432",
+    "tests/constrained.rs": "bdab5a5c97c0d2e86171245e7f0feedfe493dd75c9fbce65d56bb2a2ca83126a",
+    "tests/groups.rs": "f9eeb86ce10cfe77d7ea36ac9a44fca7d713549e1cb5c20382fa77ccc26ea0e4",
+    "tests/isolation.rs": "dff14c7116c9130f134d3c26b0eb428d355a00a05b0e09e4454e8d45239b9a4d",
+    "tests/support/batch.py": "5e1a22ac62b561a9c78b270da6a33a8d34ef998963adc8e72c402f31bc9f6919",
+    "tests/support/branch.c": "ce78ed7a11c93accbf27018228f8474ccf9be79fabed32123736e3f64f76e626",
+    "tests/support/branch.py": "66cf64624353a8891ba89d9d9563ab8578fc8e32c8c811a1e0479487700cdfdd",
+    "tests/support/enforcement.py": "d8a6f11c7458bf698f84af9ff8518e4336915898fef1e5e63b513b804b4e4825",
+    "tests/support/groups.py": "aa6f6cc468dd044ba46957fa12342f577f5b3d2be7e4863b0a7f0fec686fd3f8",
+    "tests/support/isolate.py": "538c6131de9e745f19ba8eab08ca9402e4992ad224c135a6d74847013c530ff4",
+    "tests/support/isolation.c": "8001e0aca74b0d05bd19bdbd7b83f4ea59340de7acc208802a1a2c2b72509e16",
+    "tests/support/isolation_startup.py": "f798f4de0a1ed963aec9eee90e9bb732c98aea23f75ba0fd4b3a123a7bc3143b",
+    "tests/support/overlay.c": "31ae97aa9b41abaa38257a8f1b33b0056ababc4a332646c4f7b365ff23e43dbe",
+    "tests/support/resources.c": "85ecf2caf675f5945b7382eadedc61a0881e46cc1983459f5c834c9b40c24753",
+    "tests/support/startup.py": "f1fe01454bdce18a4afb355b9d845a2adc7eff8bfa8c5d19458e33d5403940e5",
+    "tests/support/test_isolate.py": "ba2bf06ce35b335db7b5416c209ae15c85e8bba74b7f02506b1eb45cb99f62de",
+    "tests/workspace.rs": "775e0fe945072946b26c322efebec81d35624e15b41dd8bfbd8908f7e897d25d",
+    "benchmarks/fixture.c": "1980afca4ac05be31537370682cbd045640440919aa01e8e9393ec1d59d78e11",
+    "benchmarks/m24.py": "0fe437ed21d73ec9c7c12e1ffb2471989b27408d15b07dabc5dce8c3e8931af5",
+    "benchmarks/m25.py": "8130b151b478ef5ab08af37231fce45c6cda7a7dea95912e93430361896212f7",
+    "benchmarks/m31.py": "74e70048670ffe54ea62c7a24a5b9f79d998ea322ce92a5024b222ee134d7a25",
+    "benchmarks/m32.py": "7b6c273732d3bcb2b84a4cfa668785e1e739e5b774d2721e7403f098b74edc50",
+    "benchmarks/m33.py": "cec31353124415e84e1c1342de5ea9701cd8eac25eef1c17e7c17f0c00e05f99",
+    "benchmarks/m34.py": "a77b4dd329d98d8485f7f26e1dbedfa4d2490fe2d542a4844aa9e5f22857303a",
+    "benchmarks/m35.py": "ef64c8ec9fadc9f8b9c9caffb993519d187ea5b5f3f8ebc1fc580fd782f1355d",
+    "benchmarks/m37.py": "9a4b32931f24e091bddc501e252c5f7110b999417f4910a560e25aabb3642672",
+    "benchmarks/qualify.py": "f86c453722d82e6d4756a2eae942abddbe595b1f1ddaad7302e4d3c07953950b",
+    "benchmarks/test_m24.py": "074fe27862fc73fb09fa1c9c78319105ac6cc6b382deeef06a52f7a4f56c0e08",
+    "benchmarks/test_m32.py": "5f1584ae8eb46595b02cc53a668b30cb332fa33a88a33c6eb8a5fcf29204a76f",
+    "benchmarks/test_m33.py": "f659021ddd27ffada092d9b76116a8ec2a68a95224691c0bff08eb5cc81d621c",
+    "benchmarks/test_m34.py": "33b69fdffcdc7023b505c700cb5b086f8fcee883ebdbf8814ea1931c75636cd2",
+    "benchmarks/test_m35.py": "c754f6f58d38c2babc64cb778df88e85f5940f2c758ee9a26bf92fb176bc3ff6",
+    "benchmarks/test_m37.py": "6153116033e2b3064e8b972d021a49501234bd7c5754dfe29a324cb3a9738b61",
+    "benchmarks/test_qualify.py": "881c805c5042d87c43d04eb5e00d6f77d0ee01cefc732b96c4a0e7e042177a01",
+    "workloads/prefork.c": "279d3c17717b06455a4f23115dec73f966d893a48b9f4639d545c97d66da0eae"
+  },
+  "readme_source_sha256": "d0ceeeb57a769ea2760f1f4ff173b6e153de665031664ceb9b18d16d2f53fe72",
+  "measurement_sources": [
+    {
+      "role": "M3.1",
+      "sha256": "c4d1bedb44a02565e21fbda9a2327113df9cc14825c2c01dcfe0d71b72b07800",
+      "rows": 46
+    },
+    {
+      "role": "M3.2",
+      "sha256": "2cd828d4aee332cffa6003eb00b7f77581d9278585fc6e75ec3754e282699d75",
+      "rows": 30
+    },
+    {
+      "role": "M3.3",
+      "sha256": "723cd9ad0a6d074bb25d75c38fb36f54f1a8874cb4a465dcaf5c353954150bc2",
+      "rows": 76
+    },
+    {
+      "role": "M3.4",
+      "sha256": "07452a7fbce7779ab92ad32307b9fb72f12c7c358f99e4d6b353691ef0c87e14",
+      "rows": 2
+    },
+    {
+      "role": "M3.4",
+      "sha256": "778355a7c062b7c1ca20a8119281a2dd288f96f1e4fc139f6d222cf7991d8aca",
+      "rows": 5
+    },
+    {
+      "role": "M3.4",
+      "sha256": "5f67c56a7982b458717e053b78edc5fa93c236658c67890bef369594335eef77",
+      "rows": 12
+    },
+    {
+      "role": "M3.5",
+      "sha256": "014e7ec4aea26d1d8443334d35bf56a797504eff86ac690631280c6c9c8f8156",
+      "rows": 102
+    },
+    {
+      "role": "M3.7",
+      "sha256": "2c7dd175a05e7591b6649a41cc8a4f8990dc4e48f18766c2812799ce7abeaf16",
+      "rows": 38
+    }
+  ],
+  "excluded": [
+    "Git metadata",
+    "private roadmap and agent instructions",
+    "raw private logs",
+    "research extension",
+    "build products"
+  ],
+  "transformations": [
+    "public README section only",
+    "two optional replay fixture basenames and one synthetic test scope renamed",
+    "measurement fields projected; original files remain private and unchanged"
+  ],
+  "optional_test": "one original-private M3.4 replay test skips when its private historical files are absent; all generated worker/oracle tests remain active"
+}

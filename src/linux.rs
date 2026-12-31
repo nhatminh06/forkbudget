@@ -460,7 +460,7 @@ impl Directory {
         if !file.metadata()?.is_file() {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidData,
-                "expected regular cgroup interface",
+                "expected regular file",
             ));
         }
         Ok(file)
@@ -503,6 +503,94 @@ impl Directory {
     }
     pub fn descriptor(&self) -> BorrowedFd<'_> {
         self.0.as_fd()
+    }
+    /// Only while the trusted, attached helper waits after pivot_root and
+    /// before the exec token. The private procfs magic link is intentional:
+    /// it pins the mount past child exit without exposing any host data fd.
+    pub fn isolated_work(pid: i32) -> io::Result<Self> {
+        Self::bounded_view(
+            File::open(format!("/proc/{pid}/root/work"))?,
+            libc::TMPFS_MAGIC,
+        )
+    }
+    pub fn overlay_work(pid: i32, pin: i32) -> io::Result<(Self, Self)> {
+        if pin < 3 {
+            return Err(io::Error::other("invalid overlay pin"));
+        }
+        // Only at the same authenticated pre-exec barrier as isolated_work.
+        let backing = Self::bounded_view(
+            File::open(format!("/proc/{pid}/fd/{pin}"))?,
+            libc::TMPFS_MAGIC,
+        )?;
+        let merged = Self::bounded_view(
+            File::open(format!("/proc/{pid}/root/work"))?,
+            libc::OVERLAYFS_SUPER_MAGIC,
+        )?;
+        Ok((merged, backing))
+    }
+    fn bounded_view(file: File, kind: libc::c_long) -> io::Result<Self> {
+        let work = Self(file);
+        let m = work.metadata()?;
+        // SAFETY: initialized integer-only output buffer and a live directory fd.
+        let mut stat: libc::statfs = unsafe { std::mem::zeroed() };
+        // SAFETY: fstatfs writes only the supplied statfs, retaining no pointer.
+        check(unsafe { libc::fstatfs(work.0.as_raw_fd(), &mut stat) })?;
+        if !m.is_dir()
+            || stat.f_type != kind
+            || (stat.f_blocks as u64).saturating_mul(stat.f_bsize as u64) != 8 * 1024 * 1024
+            || stat.f_files != 64
+            || m.uid() != current_ids().0
+            || m.mode() & 0o7777 != 0o700
+        {
+            return Err(io::Error::other(
+                "expected new private bounded workspace tmpfs",
+            ));
+        }
+        Ok(work)
+    }
+    pub fn try_lock(&self) -> io::Result<()> {
+        self.0.try_lock().map_err(Into::into)
+    }
+    pub fn unlock(&self) -> io::Result<()> {
+        self.0.unlock()
+    }
+    pub fn sync_all(&self) -> io::Result<()> {
+        self.0.sync_all()
+    }
+    pub fn available_bytes(&self) -> io::Result<u64> {
+        // SAFETY: fstatvfs writes the initialized output structure for this live fd.
+        let mut stat: libc::statvfs = unsafe { std::mem::zeroed() };
+        check(unsafe { libc::fstatvfs(self.0.as_raw_fd(), &mut stat) })?;
+        Ok((stat.f_bavail as u64).saturating_mul(stat.f_frsize as u64))
+    }
+    pub fn publish(&self, from: &Path, to: &Path, replace_owned: bool) -> io::Result<()> {
+        self.publish_into(from, self, to, replace_owned)
+    }
+    pub fn publish_into(
+        &self,
+        from: &Path,
+        target: &Directory,
+        to: &Path,
+        replace_owned: bool,
+    ) -> io::Result<()> {
+        let from = single_component(from)?;
+        let to = single_component(to)?;
+        let flags = if replace_owned {
+            libc::RENAME_EXCHANGE
+        } else {
+            libc::RENAME_NOREPLACE
+        };
+        // SAFETY: both single-component C strings and the common pinned parent
+        // remain live. Exchange retains the displaced tree for verified cleanup.
+        check(unsafe {
+            libc::renameat2(
+                self.0.as_raw_fd(),
+                from.as_ptr(),
+                target.0.as_raw_fd(),
+                to.as_ptr(),
+                flags,
+            )
+        })
     }
     pub fn metadata(&self) -> io::Result<std::fs::Metadata> {
         self.0.metadata()
@@ -618,7 +706,7 @@ pub fn raw_cloexec(fd: i32, enabled: bool) -> io::Result<()> {
     })
 }
 pub fn write_exec_status(fd: i32, bytes: &[u8]) -> io::Result<()> {
-    if fd < 3 || bytes.len() > 4 {
+    if fd < 3 || bytes.len() > 6 {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
             "invalid private exec record",
@@ -650,6 +738,14 @@ pub fn report_exec_error(fd: i32, errno: i32) {
     let _ = write_exec_status(fd, &errno.to_ne_bytes());
 }
 
+pub fn report_helper_error(fd: i32, stage: u8, errno: i32) {
+    let mut record = [0; 6];
+    record[0] = b'X';
+    record[1] = stage;
+    record[2..].copy_from_slice(&errno.to_ne_bytes());
+    let _ = write_exec_status(fd, &record);
+}
+
 /// One-way exec readiness/error channel. Both ends start close-on-exec;
 /// only the trusted helper's writer is explicitly inherited for one spawn.
 pub fn exec_channel() -> io::Result<(File, File)> {
@@ -672,29 +768,17 @@ pub fn current_ids() -> (u32, u32) {
 
 /// Runs only in the explicitly opted-in fresh helper after verified attachment.
 /// No caller in ordinary tests invokes these namespace/mount operations.
-pub fn isolate_workspace(fd: i32, phase: &mut u8) -> io::Result<()> {
+pub fn isolate_workspace(
+    fd: i32,
+    phase: &mut u8,
+    lower: Option<i32>,
+) -> io::Result<Option<Directory>> {
+    let mut backing = None;
     use crate::isolation::Stage;
     use std::os::unix::fs::MetadataExt;
     let old_user = std::fs::metadata("/proc/self/ns/user")?.ino();
     let old_mount = std::fs::metadata("/proc/self/ns/mnt")?.ino();
     let (uid, gid) = current_ids();
-    let mount = |source: &std::ffi::CStr,
-                 target: &std::ffi::CStr,
-                 kind: &std::ffi::CStr,
-                 flags: libc::c_ulong,
-                 data: &std::ffi::CStr|
-     -> io::Result<()> {
-        // SAFETY: all strings are live NUL-terminated constants; kernel copies data.
-        check(unsafe {
-            libc::mount(
-                source.as_ptr(),
-                target.as_ptr(),
-                kind.as_ptr(),
-                flags,
-                data.as_ptr().cast(),
-            )
-        })
-    };
     crate::isolation::establish(|stage| {
         *phase = stage as u8;
         eprintln!("forkbudget isolation_setup={stage:?}");
@@ -769,7 +853,17 @@ pub fn isolate_workspace(fd: i32, phase: &mut u8) -> io::Result<()> {
                     c"tmpfs",
                     libc::MS_NOSUID | libc::MS_NODEV | libc::MS_NOEXEC,
                     c"size=8388608,nr_inodes=64,mode=0700",
-                )
+                )?;
+                if let Some(source) = lower {
+                    *phase = 9;
+                    let started = std::time::Instant::now();
+                    backing = Some(private_overlay(source)?);
+                    eprintln!(
+                        "forkbudget overlay_mount_ns={}",
+                        started.elapsed().as_nanos()
+                    );
+                }
+                Ok(())
             }
             Stage::Root => {
                 // SAFETY: both C paths live; new root is a private bind mount with
@@ -793,7 +887,12 @@ pub fn isolate_workspace(fd: i32, phase: &mut u8) -> io::Result<()> {
                 // SAFETY: fixed live path and correctly sized output storage.
                 check(unsafe { libc::statfs(c"/work".as_ptr(), &mut work) })?;
                 if root.f_flag & libc::ST_RDONLY == 0
-                    || work.f_type != libc::TMPFS_MAGIC
+                    || work.f_type
+                        != if lower.is_some() {
+                            libc::OVERLAYFS_SUPER_MAGIC
+                        } else {
+                            libc::TMPFS_MAGIC
+                        }
                     || (work.f_blocks as u64).saturating_mul(work.f_bsize as u64) > 8388608
                 {
                     return Err(io::Error::other(
@@ -860,7 +959,125 @@ pub fn isolate_workspace(fd: i32, phase: &mut u8) -> io::Result<()> {
                 check(unsafe { libc::close_range(3, u32::MAX, libc::CLOSE_RANGE_CLOEXEC as i32) })
             }
         }
+    })?;
+    Ok(backing)
+}
+
+const LAYER_FLAGS: libc::c_ulong = libc::MS_NOSUID | libc::MS_NODEV | libc::MS_NOEXEC;
+// Fixed relative names only. No caller path, escaping or separator parsing.
+const OVERLAY_OPTIONS:&std::ffi::CStr=c"lowerdir=work/lower,upperdir=work/upper,workdir=work/scratch,userxattr,index=off,metacopy=off,redirect_dir=nofollow";
+fn mount(
+    src: &std::ffi::CStr,
+    dst: &std::ffi::CStr,
+    kind: &std::ffi::CStr,
+    flags: libc::c_ulong,
+    options: &std::ffi::CStr,
+) -> io::Result<()> {
+    // SAFETY: all arguments are live terminated strings, copied synchronously.
+    check(unsafe {
+        libc::mount(
+            src.as_ptr(),
+            dst.as_ptr(),
+            kind.as_ptr(),
+            flags,
+            options.as_ptr().cast(),
+        )
     })
+}
+
+// Called only after fresh user and mount identities, recursive MS_PRIVATE,
+// private read-only root and the bounded job tmpfs, in that order.
+fn private_overlay(fd: i32) -> io::Result<Directory> {
+    let pin = format!("/proc/self/fd/{fd}");
+    let expected = std::fs::metadata(&pin)?;
+    // Resolve in the new namespace, independently of the inherited mount view.
+    let lower = Directory::open(&std::fs::read_link(pin)?)?;
+    if lower.identity()? != (expected.dev(), expected.ino()) {
+        return Err(io::Error::other("lower replaced"));
+    }
+    let layer = Directory(File::open("work")?);
+    for name in ["lower", "upper", "scratch"] {
+        layer.mkdir(Path::new(name))?;
+    }
+    let upper = layer.child(Path::new("upper"))?;
+    let scratch = layer.child(Path::new("scratch"))?;
+    if upper.identity()? == scratch.identity()?
+        || upper.metadata()?.dev() != scratch.metadata()?.dev()
+        || !crate::workspace::overlay::empty_pair(&upper, &scratch)?
+    {
+        return Err(io::Error::other(
+            "fresh distinct upper and scratch on one tmpfs required",
+        ));
+    }
+    // The bind has constant target and a kernel-generated numeric fd path.
+    let src = CString::new(format!("/proc/self/fd/{}", lower.descriptor().as_raw_fd()))?;
+    mount(&src, c"work/lower", c"", libc::MS_BIND, c"")?;
+    // SAFETY: statvfs output has a valid all-zero state, fixed existing C path.
+    let mut stats: libc::statvfs = unsafe { std::mem::zeroed() };
+    // SAFETY: writable output object and fixed path live through the call.
+    check(unsafe { libc::statvfs(c"work/lower".as_ptr(), &mut stats) })?;
+    mount(
+        c"",
+        c"work/lower",
+        c"",
+        readonly_bind_flags(stats.f_flag) | LAYER_FLAGS,
+        c"",
+    )?;
+    let bound = std::fs::metadata("work/lower")?;
+    // SAFETY: same fixed path and valid output buffer as above.
+    check(unsafe { libc::statvfs(c"work/lower".as_ptr(), &mut stats) })?;
+    if (bound.dev(), bound.ino()) != lower.identity()? || stats.f_flag & libc::ST_RDONLY == 0 {
+        return Err(io::Error::other("lower bind not verified"));
+    }
+    // Stack the merged view over the tmpfs. Only the supervisor retains a
+    // bounded backing pin for post-exit lstat, never a writable guest handle.
+    mount(
+        c"overlay",
+        c"work",
+        c"overlay",
+        LAYER_FLAGS,
+        OVERLAY_OPTIONS,
+    )?;
+    // SAFETY: initialized writable statvfs and constant path to the stacked view.
+    check(unsafe { libc::statvfs(c"work".as_ptr(), &mut stats) })?;
+    if stats.f_flag & (libc::ST_RDONLY | libc::ST_NOSUID | libc::ST_NODEV | libc::ST_NOEXEC)
+        != LAYER_FLAGS
+    {
+        return Err(io::Error::other("invalid merged mount flags"));
+    }
+    Ok(layer)
+}
+
+pub fn no_layer_attributes(fd: BorrowedFd<'_>) -> io::Result<()> {
+    // SAFETY: zero capacity requests only length. No data is retained.
+    match unsafe { libc::flistxattr(fd.as_raw_fd(), std::ptr::null_mut(), 0) } {
+        -1 => Err(io::Error::last_os_error()),
+        0 => Ok(()),
+        _ => Err(io::Error::other("unexpected lower xattrs")),
+    }
+}
+
+pub fn whiteout_marker(path: &Path) -> io::Result<bool> {
+    let arg = CString::new(path.as_os_str().as_bytes())?;
+    // SAFETY: fixed attribute name and live pinned path. Zero-size length query
+    // avoids opening special files, reading attributes or following symlinks.
+    let rc = unsafe {
+        libc::lgetxattr(
+            arg.as_ptr(),
+            c"user.overlay.whiteout".as_ptr(),
+            std::ptr::null_mut(),
+            0,
+        )
+    };
+    if rc >= 0 {
+        return Ok(true);
+    }
+    let e = io::Error::last_os_error();
+    if e.raw_os_error() == Some(libc::ENODATA) {
+        Ok(false)
+    } else {
+        Err(e)
+    }
 }
 
 fn readonly_bind_flags(current: libc::c_ulong) -> libc::c_ulong {

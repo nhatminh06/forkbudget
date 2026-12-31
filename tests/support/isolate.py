@@ -64,17 +64,27 @@ def validate(row,base):
         if case=='descendant':assert int(f['descendant_pid'])>0
     row['valid']=True
 
-def run(case,base,*,binary=BINARY,telemetry=None):
+def run(case,base,*,binary=BINARY,telemetry=None,branch=None,backend=None):
     available=headroom()
     scope=f'forkbudget-m23-{time.time_ns()}.scope'
     fixture=base/'invalid-exec' if case=='exec-error' else FIXTURE
     argv=['constrained','--scope',scope,'--cpu-max','50000/100000','--memory-max','67108864','--pids-max','16',
           '--isolation','user-mount','--workspace-root',str(base/'workspaces'),'--fixture',str(fixture),'--input','beta' if case=='workspace-b' else 'alpha',
           '--','/fixture',case,str(base/'peer/state')]
+    if branch is not None:
+        store,name,fixture=branch
+        argv[argv.index('--fixture')+1]=str(fixture)
+        argv[1:1]=['--store',str(store),'--branch',name]
+    if backend is not None:
+        if branch is None or backend not in ('full-copy','overlay'):
+            raise ValueError('explicit approved branch backend required')
+        argv[1:1]=['--backend',backend]
     if telemetry is not None:
         argv[1:1] = ['--telemetry', telemetry]
     command=['/usr/bin/timeout','--foreground','--signal=TERM','--kill-after=2s','10s','systemd-run','--user','--scope','--collect','--unit='+scope,'--property=Delegate=yes',
              '/usr/bin/taskset','-c','0,1','/usr/bin/env','FORKBUDGET_LIMITS_LIVE=1','FORKBUDGET_ISOLATION_LIVE=1',str(binary),*argv]
+    if backend=='overlay':
+        command.insert(command.index(str(binary)), 'FORKBUDGET_OVERLAY_LIVE=1')
     row=dict(case=case,scope=scope,command=command,available_before_bytes=available,
              stdout='',stderr='',scope_state={},scope_started='unverified')
     child=None;prefix=b'';pidfd=None

@@ -1,5 +1,8 @@
 //! Owned backing directories; filesystem visibility is a separate contract.
 use crate::linux::Directory;
+pub mod overlay;
+pub mod store;
+mod tree;
 use std::os::fd::BorrowedFd;
 use std::os::unix::fs::MetadataExt;
 use std::{
@@ -148,9 +151,9 @@ mod tests {
     use super::*;
     use std::fs;
     use std::os::unix::fs::{PermissionsExt, symlink};
-    struct Fixture(std::path::PathBuf);
+    pub(super) struct Fixture(pub(super) std::path::PathBuf);
     impl Fixture {
-        fn new() -> Self {
+        pub(super) fn new() -> Self {
             let p = std::env::temp_dir().join(format!(
                 "fb-m23-{}-{}",
                 std::process::id(),

@@ -12,7 +12,7 @@ mod linux;
 mod telemetry;
 mod workspace;
 
-const HELP: &str = "forkbudget — bounded concurrent process supervision (M2.4)
+const HELP: &str = "forkbudget — bounded concurrent process supervision (M3.3)
 
 Usage: forkbudget [--help | --version]
        forkbudget run -- PROGRAM [ARGUMENTS...]
@@ -20,6 +20,17 @@ Usage: forkbudget [--help | --version]
        forkbudget constrained --scope SCOPE --cpu-max QUOTA/PERIOD --memory-max BYTES
            [--memory-high BYTES] --pids-max N [--telemetry final|50|100|250|proc100] -- PROGRAM [ARGUMENTS...]
            [--isolation user-mount --workspace-root ABS_DIR --fixture ABS_STATIC_FILE [--input TEXT]]
+           [--store ABS_STORE --branch NAME [--backend full-copy|overlay]] (user-mount only)
+       forkbudget workspace import ABS_NEW_STORE ABS_SOURCE
+       forkbudget workspace branch ABS_STORE NAME [--backend full-copy|overlay]
+       forkbudget workspace update ABS_STORE NAME ABS_SOURCE
+       forkbudget workspace inspect ABS_STORE base|NAME
+       forkbudget workspace remove ABS_STORE base|NAME
+       forkbudget workspace checkpoint ABS_STORE BRANCH CHECKPOINT
+       forkbudget workspace inspect-checkpoint ABS_STORE CHECKPOINT
+       forkbudget workspace restore ABS_STORE CHECKPOINT BRANCH
+       forkbudget workspace remove-checkpoint ABS_STORE CHECKPOINT
+       forkbudget workspace recover ABS_STORE
        forkbudget capabilities
        forkbudget cgroup-probe --live --scope forkbudget-m212-<timestamp>.scope
 
@@ -45,6 +56,10 @@ Stdin is closed. This is not a hostile-code sandbox.
 fn main() -> io::Result<ExitCode> {
     let mut args = std::env::args_os().skip(1);
     let first = args.next();
+
+    if first.as_deref() == Some(std::ffi::OsStr::new("workspace")) {
+        return workspace::store::run(args);
+    }
 
     if first.as_deref() == Some(std::ffi::OsStr::new("constrained")) {
         return constrained::run(args);

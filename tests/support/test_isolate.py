@@ -14,7 +14,7 @@ class RunnerTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             base = Path(directory)
             (base / 'workspaces').mkdir()
-            scope = 'forkbudget-m23-1790000000.scope'
+            scope = 'forkbudget-m23-1800000000000000000.scope'
             report = dict(isolation_requested='user-mount', isolation_established=True,
                           pid_namespace=False, network_namespace=False,
                           workspace_cleanup_verified=True, cleanup_verified=True,
@@ -68,4 +68,44 @@ class RunnerTests(unittest.TestCase):
             self.assertFalse(row['valid']);self.assertFalse(row['scope_started'])
             self.assertIn('fixture io PSI stop',row['error'])
 
-if __name__=='__main__':unittest.main()
+class BranchHarnessTests(unittest.TestCase):
+    """Synthetic caller data only. Never start systemd or a helper."""
+
+    def test_branch_plan_needs_both_authority_and_interpreter_checks(self):
+        import branch
+        with tempfile.TemporaryDirectory() as tmp:
+            log = Path(tmp) / 'offline.jsonl'
+            with patch('sys.argv', ['branch.py', '--live-approved', '--output', str(log)]), \
+                    patch.dict('os.environ', {'FORKBUDGET_M31_APPROVED': ''}), \
+                    patch.object(branch.isolate, 'run') as launch, contextlib.redirect_stderr(io.StringIO()):
+                with self.assertRaises(SystemExit):
+                    import runpy
+                    runpy.run_path(branch.__file__, run_name="__main__")
+                launch.assert_not_called()
+                self.assertFalse(log.exists())
+
+    def test_branch_result_requires_exact_set_and_contents(self):
+        import branch
+        with tempfile.TemporaryDirectory() as tmp:
+            store = Path(tmp)
+            tree = store / 'test/data'
+            tree.mkdir(parents=True)
+            (tree / 'seed').write_bytes(b'common')
+            (tree / 'delete-me').write_bytes(b'common')
+            branch.check_files(store, 'test', None)
+            with self.assertRaises(AssertionError):
+                branch.check_files(store, 'test', 'alpha')
+            (tree / 'delete-me').unlink()
+            (tree / 'state').write_bytes(b'alpha')
+            (tree / 'ready').touch()
+            with self.assertRaises(AssertionError):
+                branch.check_files(store, 'test', 'alpha')
+            (tree / 'seed').write_bytes(b'alpha')
+            branch.check_files(store, 'test', 'alpha')
+            (tree / 'other').touch()
+            with self.assertRaises(AssertionError):
+                branch.check_files(store, 'test', 'alpha')
+
+
+if __name__ == '__main__':
+    unittest.main()

@@ -303,8 +303,8 @@ def cell(kind, shape, mode, root, expected, request):
 def metadata():
     files = ['benchmarks/qualify.py', 'benchmarks/fixture.c', 'benchmarks/test_qualify.py', 'src/main.rs', 'src/execution.rs', 'src/linux.rs', 'src/batch.rs', 'target/release/forkbudget', 'target/m14-fixture']
     return dict(kind='metadata', timestamp=time.strftime('%Y-%m-%dT%H:%M:%S%z'),
-                revision=subprocess.check_output(['git','rev-parse','HEAD'], text=True).strip() if (ROOT / '.git').exists() else None,
-                dirty_status=subprocess.check_output(['git','status','--porcelain'], text=True).splitlines() if (ROOT / '.git').exists() else None,
+                revision=subprocess.check_output(['git','rev-parse','HEAD'], text=True).strip(),
+                dirty_status=subprocess.check_output(['git','status','--porcelain'], text=True).splitlines(),
                 rustc=subprocess.check_output(['rustc','--version'],text=True).strip(),
                 python=sys.version, kernel=os.uname().release, affinity=sorted(os.sched_getaffinity(0)),
                 scheduler_policy=os.sched_getscheduler(0), clock_tick_hz=os.sysconf('SC_CLK_TCK'),

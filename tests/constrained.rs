@@ -42,6 +42,64 @@ fn explicit_opt_in_is_required() {
     assert_eq!(r.status.code(), Some(2));
     assert!(String::from_utf8_lossy(&r.stderr).contains("opt-in"));
 }
+#[test]
+fn m34_worker_scope_is_exact_and_still_requires_live_opt_in() {
+    let r = constrained(&[
+        "--scope",
+        "forkbudget-m34-1790000000.scope",
+        "--cpu-max",
+        "50000/100000",
+        "--memory-max",
+        "134217728",
+        "--pids-max",
+        "16",
+        "--telemetry",
+        "50",
+        "--",
+        "/usr/bin/true",
+    ]);
+    assert_eq!(r.status.code(), Some(2));
+    let diagnostic = String::from_utf8_lossy(&r.stderr);
+    assert!(diagnostic.contains("opt-in"), "{diagnostic}");
+}
+
+#[test]
+fn m35_worker_scope_is_exact_and_still_requires_live_opt_in() {
+    let r = constrained(&[
+        "--scope",
+        "forkbudget-m35-1790000000.scope",
+        "--cpu-max",
+        "100000/100000",
+        "--memory-max",
+        "134217728",
+        "--pids-max",
+        "16",
+        "--telemetry",
+        "50",
+        "--",
+        "/usr/bin/true",
+    ]);
+    assert_eq!(r.status.code(), Some(2));
+    let diagnostic = String::from_utf8_lossy(&r.stderr);
+    assert!(diagnostic.contains("opt-in"), "{diagnostic}");
+
+    let malformed = constrained(&[
+        "--scope",
+        "forkbudget-m35-not-a-timestamp.scope",
+        "--cpu-max",
+        "100000/100000",
+        "--memory-max",
+        "134217728",
+        "--pids-max",
+        "16",
+        "--telemetry",
+        "50",
+        "--",
+        "/usr/bin/true",
+    ]);
+    assert_eq!(malformed.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&malformed.stderr).contains("configuration"));
+}
 
 fn startup(scenario: &str) {
     let result = Command::new("/usr/bin/timeout")
@@ -77,6 +135,10 @@ fn cancelled_startup_prevents_exec() {
 #[test]
 fn exec_failure_uses_private_status_not_child_stderr() {
     startup("exec-error");
+}
+#[test]
+fn pre_readiness_helper_failure_reports_stage_and_errno() {
+    startup("overlay-fd-failure");
 }
 #[test]
 fn startup_preserves_literal_os_arguments() {

@@ -17,17 +17,37 @@ def scenario(mode, binary):
             argv = [b'/usr/bin/printf', b'<%s>', b'a b', b'', b'*', b'$HOME', b'\xff']
         elif mode == 'fds':
             argv = [sys.executable, '-c', 'import os,sys; fd=int(sys.argv[1]); assert sys.stdin.read()=="";\ntry: os.fstat(fd)\nexcept OSError as e: assert e.errno==9\nelse: raise AssertionError("status fd leaked")', 'FD']
+        elif mode == 'overlay-fd-failure':
+            argv = []
         else:
             argv = [sys.executable, '-c', 'from pathlib import Path; import sys; Path(sys.argv[1]).write_text("ran")', str(marker)]
         read_fd, write_fd = os.pipe()
         with os.fdopen(read_fd, "rb", buffering=0) as reader, os.fdopen(write_fd,"wb",buffering=0) as writer:
             fd = writer.fileno()
             if mode == 'fds': argv[-1] = str(fd)
-            command = [binary, '__limit_start', str(fd), '--', *argv]
+            pass_fds = (fd,)
+            extra_env = {}
+            if mode == 'overlay-fd-failure':
+                root_fd = os.open(directory, os.O_RDONLY | os.O_DIRECTORY)
+                pass_fds = (fd, root_fd)
+                command = [binary, '__limit_start', str(fd), '--isolate', str(root_fd),
+                           '--overlay', '2147483647', '--', '/usr/bin/true']
+                extra_env = {'FORKBUDGET_ISOLATION_LIVE':'1','FORKBUDGET_OVERLAY_LIVE':'1'}
+            else:
+                command = [binary, '__limit_start', str(fd), '--', *argv]
             child = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                                     pass_fds=(fd,), env={**os.environ, 'FORKBUDGET_LIMIT_HELPER':'1'})
+                                     pass_fds=pass_fds, env={**os.environ, 'FORKBUDGET_LIMIT_HELPER':'1', **extra_env})
             writer.close()
+            if mode == 'overlay-fd-failure': os.close(root_fd)
             try:
+                if mode == 'overlay-fd-failure':
+                    status = reader.read(6)
+                    stdout, stderr = child.communicate(timeout=3)
+                    assert status[:2] == b'X\x07' and len(status) == 6, status
+                    assert int.from_bytes(status[2:], sys.byteorder, signed=True) == errno.EBADF
+                    assert child.returncode == 126 and not stdout and not marker.exists()
+                    print(mode, 'PASS', 'exit',child.returncode,'status_bytes',len(status))
+                    return
                 assert reader.read(1) == b'R', 'helper did not reach private readiness barrier'
                 assert not marker.exists()
                 assert child.poll() is None

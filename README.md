@@ -1,144 +1,129 @@
-# ForkBudget v0.1.0
+# ForkBudget v0.2.0 release guide
 
-**Release qualification passed on CachyOS.** The three-scope release smoke
-verified the combined workload, two isolated workspaces and complete cleanup.
+ForkBudget supervises trusted Linux workloads with bounded output, FIFO
+concurrency, optional cgroup v2 limits, user/mount isolation and immutable
+workspace branches. The MIT license and pinned libc 0.2.190 attribution
+remain in LICENSE and NOTICE. Rust/Cargo 1.99, installed GCC, Python and
+standard Linux utilities are required for the complete test suite. No
+package download or host configuration change is part of qualification.
 
-ForkBudget is a Linux-native execution runtime that supervises controlled
-workloads, enforces resource budgets and provides bounded resource telemetry.
-It addresses a practical problem for build and
-test tools. A command can exit while descendants still hold pipes or consume
-resources. ForkBudget supervises the process group and, for a single constrained
-job, verifies kernel limits before releasing the workload.
-
-| Mode | Contract |
-| --- | --- |
-| `run` | Literal arguments, one process group, separate stdout and stderr, timeout and cancellation |
-| `batch` | Validated FIFO input, 1–4 concurrent native groups, up to 32 jobs, independent outcomes |
-| `constrained` | One job with cgroup v2 CPU, memory, swap and task controls |
-| `constrained --isolation user-mount` | One static fixture with a private root and bounded writable workspace |
-| `constrained --telemetry` | Optional final counters, periodic samples and owned-leader memory diagnostics |
+## Architecture and supported boundaries
 
 ```mermaid
-flowchart LR
-    CLI[CLI and input validation] --> N[Native single or FIFO batch]
-    CLI --> S[Constrained single job]
-    N --> G[Owned process group]
-    S --> C[Configure and verify cgroup v2]
-    C --> H[Attach trusted helper]
-    H --> I[Optional private user and mount view]
-    I --> G
-    G --> E[Exec and drain output]
-    E --> T[Observe exit and optional telemetry]
-    T --> R[Final group signal then reap]
-    R --> D[Verify owned cleanup and report]
+flowchart TD
+    CLI[One Rust CLI] --> SUP[Native process-group supervisor]
+    CLI --> CG[Explicit opt-in cgroup limits and readback]
+    CG --> HELP[Attach trusted helper before release]
+    HELP --> NS[Optional user and mount namespaces]
+    NS --> EXEC[Execute fixture in owned workspace]
+    SUP --> FIN[Drain output, signal, reap and verify cleanup]
+    EXEC --> FIN
+    FIN --> TEL[Bounded reports and optional telemetry]
+    BASE[Immutable verified base] --> COPY[Independent full copy]
+    BASE --> LOWER[Read-only OverlayFS lower]
+    UPPER[Private writable upper] --> MERGE[OverlayFS merged view]
+    LOWER --> MERGE
+    COPY --> EXEC
+    MERGE --> EXEC
+    FIN -->|clean success only| PUB[Atomic workspace publication]
+    PUB --> BRANCH[Committed branch version]
+    BRANCH --> CP[Verified versioned checkpoint]
+    CP -->|validated atomic restore| BRANCH
+    CG --> CW[Controlled single-threaded C experiment]
+    CW --> INIT[Initialize anonymous private mapping]
+    INIT --> FORK[Fork fixed child fanout without exec]
+    FORK --> MEM[Shared physical pages until child writes]
+    MEM --> FIN
 ```
 
-## Build and try it
+Filesystem branching controls file trees. The controlled C experiment
+shares initialized process-memory pages inside an owned job. ForkBudget
+does not clone arbitrary running programs. PID/network namespaces, hostile
+workloads, supervisor-SIGKILL recovery and production readiness are outside
+the supported contract. Native mode cannot contain escaped process groups.
 
-The tested environment is x86-64 CachyOS, kernel 7.3.8-1-cachyos, Rust and
-Cargo 1.99.0. The sole dependency is pinned `libc` 0.2.190. Offline builds
-require the crate in Cargo's cache. The tests and demo use Python 3.14,
-GNU timeout, taskset and standard Linux utilities. Use two permitted CPUs
-in place of 0 and 1 if your affinity differs. Run from the project root.
-The release binary in `target/release` is ready to run directly.
+| Capability | Qualification basis | Limit |
+| --- | --- | --- |
+| Native supervision and FIFO batch | ordinary process/pipe/timeout/cancellation regressions | 1–4 native jobs; trusted workloads |
+| Cgroup limits and telemetry | approved kernel runs, v0.2.0 smoke and readback/report tests | one constrained job, owned subtree, explicit opt-in |
+| User/mount isolation | prior approved namespace runs plus boundary regressions | no PID/network isolation claim |
+| Immutable bases and full copies | qualified full-copy observations plus ownership tests | finite tree/count/storage bounds |
+| OverlayFS and publication/rollback | 28 audited historical scopes and matched pairs | explicit backend opt-in; whole-file copy-up |
+| Checkpoints, restore and recovery | 75 historical fixture cells plus deterministic failure tests | file-operation failure model, not complete crash durability |
+| Controlled memory sharing/divergence | 15 prefork scopes and 100 characterization scopes | fixed C workloads, not arbitrary process cloning |
+
+The approved four-scope v0.2.0 release smoke passed: combined resource work,
+OverlayFS edit/publication, full-copy edit/publication, and a read-only
+prefork workload. Limits, telemetry, state integrity, checkpoint restores and
+complete owned-resource cleanup were verified. The release binary used was
+SHA-256 `0f7f52274a5d2eba3e8dbb0b7c64dd859a0109c5a50459571a5f3ae317d9e715`.
+
+The measurements in evidence/release-measurements.json distinguish historical
+M3.1-M3.5 characterization from the verified v0.2.0 release smoke. Running the
+demo replays saved kernel observations; it does not start new live experiments.
+Original private raw logs remain private; projections preserve selected
+measurement values, order, seeds and SHA-256 provenance.
+The separately qualified QuantLab research application is excluded from this
+source snapshot. No finance-specific implementation or private research
+evidence is included. Additional live experiments require separate exact approval.
+
+## Build, test and demonstrate
 
 ```sh
-export CARGO_BUILD_JOBS=2 CARGO_NET_OFFLINE=true
-taskset -c 0,1 cargo build --release --offline --locked
-./target/release/forkbudget --version
-./target/release/forkbudget capabilities
-./target/release/forkbudget run -- /usr/bin/printf '%s\n' 'hello world' '$HOME' '*'
-taskset -c 0,1 python3 -B benchmarks/m25.py
-```
-
-The demo executes native jobs and labels the replay of recorded host results.
-For a 60–90 second walkthrough, explain the capability report and literal
-arguments, compare the two batch outputs, then inspect the limit readbacks,
-alpha and beta workspace state, telemetry and final task counts. The final
-line gives the paired latency result. The commands themselves take less time.
-For the live version, build the two fixtures with GCC and static libc support,
-then review the [host requirements and evaluation guide](evidence/README.md).
-
-```sh
-taskset -c 0,1 gcc -O2 -std=c11 -Wall -Wextra -Werror tests/support/resources.c -o target/m22-resources
-taskset -c 0,1 gcc -O2 -static -std=c11 -Wall -Wextra -Werror tests/support/isolation.c -o target/m23-fixture
-```
-
-For a batch, each manifest record contains decimal argc followed by NUL, then
-argc NUL-terminated arguments including the executable. The entire manifest
-is checked before starting a child. The file limit is 128 KiB, with at most
-64 arguments per job and 16 KiB per argument. Output is JSON with per-job
-stdout and stderr encoded as hex. The demo builds a temporary two-job manifest.
-
-## Constrained jobs
-
-Use a fresh delegated systemd user scope with only the supervisor in its
-root, available cpu, memory and pids controllers, and empty subtree control.
-Keep the watchdog outside the scope. The `capabilities` command reports
-visibility and current access. Actual delegation requires a successful run.
-
-The following are argument examples for an approved host experiment. Replace
-the scope with the actual dedicated unit name. The isolation example also
-requires an absolute private parent directory owned by the caller and a
-static executable of at most 1 MiB.
-
-```text
-FORKBUDGET_LIMITS_LIVE=1 forkbudget constrained --scope forkbudget-m22-<timestamp>.scope --cpu-max 50000/100000 --memory-max 67108864 --pids-max 16 -- /usr/bin/true
-
-FORKBUDGET_LIMITS_LIVE=1 FORKBUDGET_ISOLATION_LIVE=1 forkbudget constrained --scope forkbudget-m23-<timestamp>.scope --cpu-max 50000/100000 --memory-max 67108864 --pids-max 16 --telemetry 100 --isolation user-mount --workspace-root ABS_PRIVATE_DIR --fixture ABS_STATIC_FILE --input alpha -- /fixture workspace-a ABS_CONTROLLED_PEER
-```
-
-The supervisor applies the limits, verifies membership and releases a trusted
-helper. Isolation adds a second barrier for namespace verification. The helper
-maps one UID and GID, makes propagation private, switches to the read-only
-root and provides an 8 MiB, 64-inode tmpfs at `/work`. The root contains the
-fixture and input. Only bounded output survives cleanup.
-
-The JSON report includes configuration readbacks, counter deltas, execution
-outcome and cleanup. CPU time and PSI stall totals use microseconds. Memory
-charges use bytes and procfs memory uses KiB. `--telemetry final` captures
-memory.stat and pressure snapshots. Choose `50`, `100`, `250` or `proc100` for
-up to 40 samples. The last mode adds the direct leader's smaps_rollup.
-The sampled peak can miss short spikes. The kernel peak covers the job.
-Optional interfaces may be absent, including io.stat in the qualified scope.
-
-## Checks and performance
-
-```sh
-taskset -c 0,1 cargo fmt --check
-taskset -c 0,1 cargo clippy --offline --locked --all-targets -- -D warnings
-taskset -c 0,1 cargo build --offline --locked
-taskset -c 0,1 cargo test --offline --locked -- --test-threads=2
-taskset -c 0,1 cargo tree --offline --locked
+export CARGO_NET_OFFLINE=true CARGO_BUILD_JOBS=2
+cargo build --offline --locked --release
+cargo test --offline --locked
 python3 -B -m unittest discover -s benchmarks -p 'test_*.py'
-python3 -B -m unittest discover -s tests/support -p test_isolate.py
-python3 -B benchmarks/m24.py summary --output evidence/m24-host.jsonl
+python3 -B -m unittest discover -s tests/support -p 'test_*.py'
+python3 -B benchmarks/m37.py --demo
 ```
 
-The M2.4 pilot alternated release order on CPUs 0–1 under SCHED_IDLE. Across
-five measured pairs of minimal constrained jobs, median wall time fell from
-313.94 ms (M2.3) to 52.89 ms (M2.4). The median paired reduction was 262.82 ms
-in absolute terms and 83.4% in relative terms. Comparing the two medians
-directly gives 83.15%. These results apply to this workload on one host.
-The optimized path
-requires observed exit, both streams drained and an empty job cgroup before
-the final signal and reap. Timeout, cancellation and native jobs retain the
-full 250 ms cleanup grace. Telemetry overhead remains inconclusive. Per-job
-`io.stat` was unavailable. Same-machine byte-identical release builds leave
-independent cross-machine reproducibility unverified.
+Cargo's pinned crate must already be cached for an offline build. Tests use
+ordinary fixtures and do not activate live cgroups. The export omits one
+optional original-private M3.4 replay fixture, so that archival test reports
+a skip; generated worker/oracle tests remain active. The default parallel
+Rust tests and serialized tests are qualified after fixing test-only
+fault-injection ownership. No permanent serial-only test setting is needed.
 
-## Scope and research
+The demo executes native work and a fresh, temporary workspace example:
+import base, create full-copy and OverlayFS branch metadata, update/publish
+a full-copy branch, verify a sibling, checkpoint and restore, recover and
+remove owned resources. OverlayFS preparation is labeled without claiming
+a new mount. Memory-sharing, actual OverlayFS mounts, resource readbacks and
+cgroup cleanup are displayed only as clearly labeled historical replay.
 
-Use trusted workloads. Native execution permits escaped process groups.
-Constrained execution is single-job and assumes exclusive cgroup ownership.
-PID and network namespaces, recovery after supervisor SIGKILL and hostile-code
-containment are outside the supported profile. The runtime retains 64 KiB
-per output stream and enforces a two-second job deadline with bounded drainage.
+## Memory and persistence: learning example
 
-Copy-on-write branching and predictive admission are planned research beyond
-v0.1. The next research step is a controlled copy-on-write worker. Later experiments
-will ask whether estimates of incremental private memory growth improve
-admission and scheduling for related branches under fixed budgets.
-See the [design, reproduction guide and qualification evidence](evidence/README.md).
+Virtual memory describes addresses; physical pages back resident data. RSS
+counts shared pages in each process. PSS apportions them across mappers.
+Cgroup charge also includes page tables, kernel/runtime overhead and other
+owned-job processes, so neither summed RSS nor PSS equals cgroup charge.
+A private memory write can copy one page. OverlayFS can copy up an entire
+file: the historical one-byte change to a 256 KiB file created 262144 upper
+payload bytes, not one page or one byte. Repeated stores to one already
+private memory page differ from stores to many distinct inherited pages.
 
-[MIT license](LICENSE) · [Third-party notice](NOTICE)
+Predict prefork target data as S+B*D*page_size, versus B*S for independently
+initialized children. For a 16 MiB base, two children and 1024 distinct 4 KiB
+pages modified per child, predict 24 MiB versus 32 MiB target data. Compare
+the replay's PSS/private-dirty and aggregate charge; explain its overhead.
+Sharing may reduce memory without improving elapsed time: initialization,
+measurement, synchronization, hashing and publication all have costs.
+
+An atomic rename is a visibility point. Durable persistence additionally
+depends on file/directory syncs, filesystem/storage semantics and the failure
+model. A sync error after rename may leave the new version visible. The
+recovery path validates owned committed/staged state; it does not guess that
+an ambiguous staging tree should be promoted. Exclusive store ownership,
+pinned identity checks and exact owned cleanup protect existing unrelated
+resources. Uncertain cleanup can retain owned state for inspection.
+
+Five matched repetitions are small observational samples. Timing differences
+can be negative or mixed. No universal speedup, statistical significance,
+novelty, financial validity or incremental-memory guarantee is claimed.
+Same-machine byte-identical builds do not establish cross-machine reproducibility.
+
+This is the source-only v0.2.0 release. No compiled binary is distributed.
+See https://github.com/nhatminh06/forkbudget/releases/tag/v0.2.0 for release
+notes. The qualified profile and the limitations above remain part of the
+release contract.
